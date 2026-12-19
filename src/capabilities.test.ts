@@ -48,16 +48,24 @@ function provider(options: { checkpoints?: Record<string, unknown[]>; execute?: 
 }
 
 describe("excalidraw.draw", () => {
-  it("creates the checkpoint through create_view and shows the card with the elements", async () => {
+  it("creates the checkpoint through create_view and points the agent at the reply component", async () => {
     const { capabilities, calls, execute } = provider();
     const { output } = await capabilities.invoke("excalidraw.draw", { elements: JSON.stringify(boxes), title: "Flow" }, invocation);
     expect(calls[0]).toEqual({ name: "create_view", args: { elements: JSON.stringify(boxes) } });
-    expect(output).toMatchObject({ checkpointId: "cp1", elementCount: 3, shown: true, instanceId: "inst-1" });
+    expect(output).toMatchObject({ checkpointId: "cp1", elementCount: 3, shown: false });
+    expect((output as { guidance: string }).guidance).toContain('<Excalidraw checkpoint="cp1"');
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("opens the diagram as a chat tab when a placement is asked for", async () => {
+    const { capabilities, execute } = provider();
+    const { output } = await capabilities.invoke("excalidraw.draw", { elements: boxes, title: "Flow", placement: "chat-tab" }, invocation);
+    expect(output).toMatchObject({ checkpointId: "cp1", shown: true, instanceId: "inst-1" });
     const [request, context] = execute.mock.calls[0]!;
     expect(context).toBe(invocation);
     expect(request).toMatchObject({
-      target: "ui.chat.card.show",
-      input: { extensionId: "@marshal/excalidraw", applicationId: "diagram", placement: "card", title: "Flow", state: { checkpointId: "cp1", title: "Flow", elements: boxes } },
+      target: "ui.application.open",
+      input: { extensionId: "@marshal/excalidraw", applicationId: "diagram", placement: "chat-tab", title: "Flow", state: { checkpointId: "cp1", title: "Flow", elements: boxes } },
     });
   });
 
@@ -66,7 +74,7 @@ describe("excalidraw.draw", () => {
     const { capabilities, execute } = provider({ checkpoints: { cp1: resolved } });
     const { output } = await capabilities.invoke(
       "excalidraw.draw",
-      { elements: [{ type: "restoreCheckpoint", id: "cp0" }, { type: "delete", ids: "b" }, resolved[1]] },
+      { elements: [{ type: "restoreCheckpoint", id: "cp0" }, { type: "delete", ids: "b" }, resolved[1]], placement: "transient" },
       invocation,
     );
     expect(output).toMatchObject({ elementCount: 2 });
@@ -82,7 +90,7 @@ describe("excalidraw.draw", () => {
   it("still returns the checkpoint when the card cannot be shown", async () => {
     const execute = vi.fn(async () => ({ status: "error" as const, error: { message: "no chat" } }));
     const { capabilities } = provider({ execute });
-    const { output } = await capabilities.invoke("excalidraw.draw", { elements: boxes }, invocation);
+    const { output } = await capabilities.invoke("excalidraw.draw", { elements: boxes, placement: "chat-tab" }, invocation);
     expect(output).toMatchObject({ checkpointId: "cp1", shown: false });
     expect((output as { notice: string }).notice).toContain("no chat");
   });
@@ -163,13 +171,23 @@ describe("diagram UI application", () => {
   const app = createDiagramUiApplication();
 
   it("declares mobile and desktop and maps its actions to real capabilities", () => {
-    expect(app.metadata).toEqual({ "marshal.ui.viewports": ["mobile", "desktop"] });
+    expect(app.metadata?.["marshal.ui.viewports"]).toEqual(["mobile", "desktop"]);
     expect(app.application.version).toBe("1.0.0");
     const actions = app.application.actions as Array<{ id: string; target: { capability: string } }>;
     for (const action of actions) {
       expect(action.id).toMatch(/^[a-zA-Z0-9_-]+$/);
       expect(DESCRIPTORS.some((entry) => entry.name === action.target.capability)).toBe(true);
     }
+  });
+
+  it("contributes the Excalidraw reply component, drawn by this application", () => {
+    const [component] = app.metadata?.["marshal.ui.components"] as Array<{ name: string; source: string; props: Record<string, unknown> }>;
+    expect(component.name).toBe("Excalidraw");
+    expect(Object.keys(component.props)).toEqual(["checkpoint", "title"]);
+    expect(component.source).toContain('<ExtensionApp extension="@marshal/excalidraw" app="diagram"');
+    expect(component.source).toContain("checkpointId: checkpoint");
+    const actions = app.application.actions as Array<{ target: { capability: string } }>;
+    expect(actions.map((action) => action.target.capability)).toContain("excalidraw.checkpoint.read");
   });
 
   it("ships one self-contained document with no external scripts or styles", () => {

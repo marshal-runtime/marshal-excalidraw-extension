@@ -60,15 +60,12 @@ export const DESCRIPTORS: readonly CapabilityDescriptor[] = [
   descriptor(
     "excalidraw.draw",
     "Draw an Excalidraw diagram",
-    "Render a hand-drawn diagram through the official Excalidraw MCP (create_view) and show it as an Excalidraw card in this chat (view mode inline; fullscreen lets the user edit). Returns a checkpointId: to change the diagram later, start elements with {\"type\":\"restoreCheckpoint\",\"id\":\"<checkpointId>\"} and add or delete elements; pass instanceId to redraw an open card in place.",
+    "Render a hand-drawn diagram through the official Excalidraw MCP (create_view) and return its checkpointId. Show it inside your reply with <Excalidraw checkpoint=\"<checkpointId>\" title=\"…\" /> in a ```ui block (the person can edit it full screen). Pass placement to also open it as a view (chat-tab or transient). To change the diagram later, start elements with {\"type\":\"restoreCheckpoint\",\"id\":\"<checkpointId>\"} and add or delete elements; pass instanceId to redraw an open view in place.",
     object({
       elements: elementsInput,
-      title: { type: "string", minLength: 1, maxLength: 120, description: "Short card title." },
-      show: { type: "boolean", description: "Show the card (default true). false only creates the checkpoint." },
-      placement: { enum: ["card", "transient"], description: "card (default) is saved in the conversation; transient floats above it." },
-      slot: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,64}$", description: "Render the card inside your reply at a <!--ui:<slot>--> line written after this call." },
-      afterMessageId: { type: "string", minLength: 1, maxLength: 256 },
-      instanceId: { type: "string", minLength: 1, maxLength: 128, description: "Redraw this already-open diagram card instead of adding a new one." },
+      title: { type: "string", minLength: 1, maxLength: 120, description: "Short diagram title." },
+      placement: { enum: ["chat-tab", "transient"], description: "Also open the diagram as a view: chat-tab (a tab beside the chat) or transient (above the input, not saved). Omit it to show the diagram only in your reply." },
+      instanceId: { type: "string", minLength: 1, maxLength: 128, description: "Redraw this already-open diagram view instead of opening a new one." },
     }, ["elements"]),
     object({
       checkpointId: { type: "string" },
@@ -136,7 +133,7 @@ export const DESCRIPTORS: readonly CapabilityDescriptor[] = [
 ];
 
 const DRAW_GUIDANCE = (id: string) =>
-  `Diagram ${id} is drawn. For a new diagram, draw from scratch. To change this one, first call excalidraw.checkpoint.read {checkpointId:"${id}"} in case the user edited it, then call excalidraw.draw with elements starting [{"type":"restoreCheckpoint","id":"${id}"}, ...new elements] and remove elements with {"type":"delete","ids":"<id1>,<id2>"}. Pass instanceId to redraw the same card. excalidraw.export gives a shareable excalidraw.com link; excalidraw.save writes a .excalidraw file.`;
+  `Diagram ${id} is drawn. Show it in your reply with a \`\`\`ui block containing <Excalidraw checkpoint="${id}" title="…" />. For a new diagram, draw from scratch. To change this one, first call excalidraw.checkpoint.read {checkpointId:"${id}"} in case the user edited it, then call excalidraw.draw with elements starting [{"type":"restoreCheckpoint","id":"${id}"}, ...new elements] and remove elements with {"type":"delete","ids":"<id1>,<id2>"}. Pass instanceId to redraw an open view. excalidraw.export gives a shareable excalidraw.com link; excalidraw.save writes a .excalidraw file.`;
 
 function invalid(message: string): Error {
   return Object.assign(new Error(message), { code: "invalid_request" });
@@ -183,19 +180,17 @@ export function createExcalidrawCapabilityProvider(options: {
     state: Record<string, unknown>,
     invocation: InvocationContext,
   ): Promise<{ instanceId?: string; notice?: string }> => {
-    if (!options.execute) return { notice: "This host cannot show extension cards; open the diagram with excalidraw.export instead." };
+    if (!options.execute) return { notice: "This host cannot open extension views; show the diagram with <Excalidraw checkpoint> in a ui block or excalidraw.export." };
     const instanceId = typeof input.instanceId === "string" ? input.instanceId : undefined;
     const owner = { extensionId: EXTENSION_ID, applicationId: APPLICATION_ID };
     const request = instanceId
       ? { target: "ui.application.update", input: { ...owner, instanceId, state, idempotencyKey: randomUUID() } }
       : {
-          target: "ui.chat.card.show",
+          target: "ui.application.open",
           input: {
             ...owner,
-            placement: input.placement === "transient" ? "transient" : "card",
+            placement: input.placement === "transient" ? "transient" : "chat-tab",
             title: typeof state.title === "string" ? state.title : "Excalidraw diagram",
-            ...(typeof input.slot === "string" ? { slot: input.slot } : {}),
-            ...(typeof input.afterMessageId === "string" ? { afterMessageId: input.afterMessageId } : {}),
             state,
             idempotencyKey: randomUUID(),
           },
@@ -231,7 +226,9 @@ export function createExcalidrawCapabilityProvider(options: {
         const rendered = hasRestore(elements) ? await readCheckpoint(id) : elements;
         const title = typeof input.title === "string" && input.title.trim() ? input.title.trim() : undefined;
         scenes.put({ checkpointId: id, title, elements: rendered, updatedAt: Date.now() });
-        const card = input.show === false ? {} : await showCard(input, { checkpointId: id, ...(title ? { title } : {}), elements: rendered }, invocation);
+        // Replies show the diagram through the Excalidraw component; a view opens only when asked.
+        const opensView = typeof input.instanceId === "string" || input.placement === "chat-tab" || input.placement === "transient";
+        const card = !opensView ? {} : await showCard(input, { checkpointId: id, ...(title ? { title } : {}), elements: rendered }, invocation);
         const hint = resultText(created).match(/\nTip: [^\n]+/)?.[0]?.trim();
         return {
           output: {

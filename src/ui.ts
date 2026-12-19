@@ -1,4 +1,4 @@
-import { APPLICATION_ID, DESCRIPTORS } from "./capabilities.js";
+import { APPLICATION_ID, DESCRIPTORS, EXTENSION_ID } from "./capabilities.js";
 import type { RuntimeExtensionUiApplication } from "./extensionProtocol.js";
 import { VIEW_CSS, VIEW_SCRIPT } from "./generated/viewAssets.js";
 
@@ -14,8 +14,30 @@ export function buildDiagramHtml(): string {
 
 const ACTIONS: ReadonlyArray<{ capability: string; risk: string; idempotency: string }> = [
   { capability: "excalidraw.view.sync", risk: "write", idempotency: "supported" },
+  { capability: "excalidraw.checkpoint.read", risk: "read", idempotency: "supported" },
   { capability: "excalidraw.export", risk: "external-effect", idempotency: "none" },
 ];
+
+/**
+ * The diagram as a Marshal UI component: an agent writes <Excalidraw checkpoint="…" /> in a
+ * ```ui block and the diagram draws inside its reply (the host's ExtensionApp element).
+ */
+export const EXCALIDRAW_COMPONENT = {
+  name: "Excalidraw",
+  group: "data",
+  description:
+    "A hand-drawn Excalidraw diagram inside the reply, from the checkpointId excalidraw.draw returned. The person can edit it full screen or open it on excalidraw.com.",
+  props: {
+    checkpoint: { type: "string", description: "checkpointId from excalidraw.draw", required: true },
+    title: { type: "string", description: "short title above the diagram" },
+  },
+  example: '<Excalidraw checkpoint="a1b2c3d4e5" title="Checkout flow" />',
+  source: [
+    "function Excalidraw({ checkpoint, title }) {",
+    `  return <ExtensionApp extension="${EXTENSION_ID}" app="${APPLICATION_ID}" state={{ checkpointId: checkpoint, title: title }} title={title || "Diagram"} />;`,
+    "}",
+  ].join("\n"),
+};
 
 export function createDiagramUiApplication(): RuntimeExtensionUiApplication {
   return {
@@ -46,6 +68,6 @@ export function createDiagramUiApplication(): RuntimeExtensionUiApplication {
       }),
     },
     tags: ["excalidraw", "diagram", "whiteboard"],
-    metadata: { "marshal.ui.viewports": ["mobile", "desktop"] },
+    metadata: { "marshal.ui.viewports": ["mobile", "desktop"], "marshal.ui.components": [EXCALIDRAW_COMPONENT] },
   };
 }

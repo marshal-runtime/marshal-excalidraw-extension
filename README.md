@@ -7,7 +7,7 @@ Marshal Runtime extension that wraps the official [Excalidraw MCP](https://githu
 | Capability | MCP tool | What it does |
 | --- | --- | --- |
 | `excalidraw.guide` | `read_me` | Element format, palette, camera and checkpoint rules. Read once per conversation. |
-| `excalidraw.draw` | `create_view` | Draws the diagram and shows the card (`placement`, `slot`, `afterMessageId`, or `instanceId` to redraw a card in place). Returns `checkpointId`. |
+| `excalidraw.draw` | `create_view` | Draws the diagram and returns `checkpointId`; the agent shows it in its reply with `<Excalidraw checkpoint="…" />` in a ```ui block. `placement` (`chat-tab`, `transient`) also opens it as a view; `instanceId` redraws an open view in place. |
 | `excalidraw.checkpoint.read` | `read_checkpoint` | Stored elements, including edits the user made in the card. |
 | `excalidraw.export` | `export_to_excalidraw` | Encrypted upload to excalidraw.com; returns a shareable link. Asks for approval (medium risk). |
 | `excalidraw.save` | — | Writes a `.excalidraw` file. Asks for approval (medium risk). |
@@ -15,6 +15,10 @@ Marshal Runtime extension that wraps the official [Excalidraw MCP](https://githu
 | `excalidraw.view.sync` | `save_checkpoint` | Card-only: records the rendered scene and saves the user's edits to the checkpoint. |
 
 Editing an existing diagram: `excalidraw.draw` with elements starting `{"type":"restoreCheckpoint","id":"<checkpointId>"}`; remove elements with `{"type":"delete","ids":"a,b"}`. The server resolves both.
+
+## In a reply
+
+The diagram application contributes a Marshal UI component, `Excalidraw` (on the application's `marshal.ui.components` metadata). An agent writes `<Excalidraw checkpoint="…" title="…" />` in a ```ui block; Marshal draws the application inside the reply through its `ExtensionApp` element, and the application loads the checkpoint's elements with `excalidraw.checkpoint.read`.
 
 ## The card
 

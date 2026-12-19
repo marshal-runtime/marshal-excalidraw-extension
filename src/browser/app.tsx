@@ -27,7 +27,9 @@ type Api = any;
 function stateFrom(params: Record<string, unknown>): DiagramState | undefined {
   const args = (params.arguments ?? params) as Record<string, unknown>;
   const state = (args.state ?? args) as DiagramState;
-  return Array.isArray(state?.elements) ? state : undefined;
+  if (Array.isArray(state?.elements)) return state;
+  // A reply's <Excalidraw checkpoint> passes only the checkpoint; its elements are loaded below.
+  return typeof state?.checkpointId === "string" && state.checkpointId ? { checkpointId: state.checkpointId, title: state.title } : undefined;
 }
 
 function fitCamera(api: Api, camera: Camera | null) {
@@ -62,7 +64,16 @@ function App() {
     const offs = [
       on("ui/notifications/tool-input", (params) => {
         const next = stateFrom(params);
-        if (next) setDiagram(next);
+        if (!next) return;
+        setDiagram(next);
+        const checkpointId = next.checkpointId;
+        if (next.elements || !checkpointId) return;
+        callCapability<{ elements?: RawElement[] }>("excalidraw.checkpoint.read", { checkpointId })
+          .then((read) => {
+            if (!Array.isArray(read?.elements)) throw new Error("the checkpoint has no elements");
+            setDiagram((current) => (current?.checkpointId === checkpointId ? { ...current, elements: read.elements } : current));
+          })
+          .catch((error: Error) => setStatus({ text: `Could not load diagram ${checkpointId}: ${error.message}`, error: true }));
       }),
       on("ui/notifications/host-context-changed", (params) => setHost((current) => ({ ...current, ...(params as HostContext) }))),
     ];
